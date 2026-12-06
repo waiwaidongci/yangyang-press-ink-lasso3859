@@ -11,6 +11,31 @@ DRAW_PAIRS = 20
 STABLE_AT = 0.7
 
 
+def calibration_of(retained, scaler, model):
+    """Serialise the approved model so new recipes can be scored without refitting."""
+    return {
+        "channels": list(CHANNELS),
+        "retained": [channel for i, channel in enumerate(CHANNELS) if retained[i]],
+        "scaler_mean": [number(value) for value in scaler.mean_],
+        "scaler_scale": [number(value) for value in scaler.scale_],
+        "coefficients": [number(value) for value in model.coef_],
+        "intercept": number(model.intercept_),
+    }
+
+
+def scored_density(calibration, row):
+    """Density an approved model assigns to one recipe row (all channels measured)."""
+    retained = calibration["retained"]
+    values = [(row[channel] - mean) / scale
+              for channel, mean, scale in zip(retained, calibration["scaler_mean"], calibration["scaler_scale"])]
+    return value_of(sum(coef * value for coef, value in zip(calibration["coefficients"], values))
+                    + calibration["intercept"])
+
+
+def value_of(value):
+    return number(float(value))
+
+
 def evaluate(rows, params):
     features = matrix(rows, CHANNELS)
     density = matrix(rows, ["density"]).ravel()
@@ -37,6 +62,7 @@ def evaluate(rows, params):
     scaler = StandardScaler().fit(train[:, retained])
     calibrated = Ridge(alpha=0.1).fit(scaler.transform(train[:, retained]), response)
     predicted = calibrated.predict(scaler.transform(features[test][:, retained]))
+    calibration = calibration_of(retained, scaler, calibrated)
     avg_coefs = np.mean(coefficient_samples, axis=0)
     records = []
     for i, channel in enumerate(CHANNELS):
@@ -59,6 +85,7 @@ def evaluate(rows, params):
             "minimum_selection_share": STABLE_AT, "coefficient_alpha": params.alpha,
             "retained": [channel for i, channel in enumerate(CHANNELS) if retained[i]],
             "fit_rows": len(train), "holdout_rows": int(test.sum()),
+            "calibration": calibration,
         },
         "records": records,
     }

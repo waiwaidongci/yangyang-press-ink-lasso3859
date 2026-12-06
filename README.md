@@ -41,6 +41,21 @@ curl --fail http://127.0.0.1:18275/api/auth/login \
 
 后续请求需提供 `Authorization: Bearer <access_token>`。读接口使用 `limit`、`offset` 分页。数据名称在同一工程内唯一，重复上传相同内容返回同一批次 ID。
 
+## 色样借出台
+
+调墨台的一盘色样里，每个配方各占一片，物理标签掉落后无法直接认片。借出台用已审运行的校正模型给出各配方密度估计，再把每片实测密度与该盘配方一一配对，使整盘绝对偏差之和最小（`scipy` 匈牙利算法）。只有最优配法在所有同样最优的分配里都固定为同一配方的片才可借出；其余记为 `ambiguous`，不许借。
+
+借出台以 `POST /api/trays` 开盘点，`run_id` 必须指向已审通过的运行。配方只需给出测量字段，密度由已审模型 `scored_density` 估计并随盘保存。每片只需给出 `code` 与 `density`（该片实测密度）。`GET /api/trays/{id}` 返回当前状态、配对结果、`forced`/`ambiguous` 片与柜内清单。
+
+| 动作 | 路径 | 说明 |
+|---|---|---|
+| 借出 | `POST /api/trays/{id}/lend` | 仅借 `forced` 且未被占用的片，需 `Idempotency-Key` 回执 |
+| 还片 | `POST /api/trays/{id}/return` | 实物归柜；同一回执重试不重复入柜，已再次借出的片不计入柜 |
+| 补签 | `POST /api/trays/{id}/label` | 晚到原签认定某片配方，固定该对并重配其余片，返回换发计划 |
+| 换发 | `POST /api/trays/{id}/reissue` | 归柜片按新配方换发；互换的两片须都先归柜，未换配方的照借 |
+
+借出、还片、补签、换发都以 `Idempotency-Key` 请求头作为回执：相同回执与相同请求重放返回原结果，不同请求复用同一回执返回 `409`。补签会对比每张已借片与当前配对，形成需要先归柜再互换的 `swaps` 组；未受影响的 `unchanged` 片保持原借出。`reissue` 在目标配方仍被其他未归柜片占用时拒绝，确保互换的两片都归柜后才换发。
+
 ## 业务发布接口
 
 审批通过后，`GET /api/runs/{id}/release/ink-feature-roster` 发布胶印油墨调配字段选择的交接结果，主字段为 `selection_share`。
